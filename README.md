@@ -1,5 +1,9 @@
 # oh my unix cmd
 
+> The Unix port of `cmd.exe` that this framework extends is made by
+> [ChenPi11](https://github.com/ChenPi11/cmd). This project is a separate,
+> standalone extension framework on top of it.
+
 An oh-my-zsh style extension framework for the Unix port of the Windows
 `cmd.exe` shell. It brings themes and plugins to the cmd prompt.
 
