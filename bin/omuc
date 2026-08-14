@@ -1,0 +1,422 @@
+#!/bin/sh
+# omuc - oh my unix cmd manager
+#
+# A small POSIX shell front end for the "oh my unix cmd" framework.
+# It manages the framework installed in $OMUC_HOME (default
+# ~/.oh-my-unix-cmd) purely by editing files and running a few external
+# commands; the cmd shell itself only needs to be able to run this script.
+#
+#   omuc                        show status
+#   omuc init                   install the framework and enable startup
+#   omuc off                    disable the startup hook
+#   omuc theme                  list themes
+#   omuc theme <name>           activate a theme
+#   omuc plugin                 list plugins and their state
+#   omuc plugin <name> [on|off] enable, disable or toggle a plugin
+#   omuc reload                 apply the current configuration
+#   omuc update                 update the framework
+#   omuc doctor                 check the installation health
+#   omuc help                   show this help
+#
+# License: GPL-3.0-or-later
+
+set -u
+
+OMUC_HOME="${OMUC_HOME:-$HOME/.oh-my-unix-cmd}"
+CONF="$OMUC_HOME/config.bat"
+AUTORUN_DIR="$HOME/.cmd"
+AUTORUN="$AUTORUN_DIR/autorun.bat"
+DEFAULT_THEME="default"
+DEFAULT_PLUGINS="aliases unix"
+
+say()  { printf '%s\n' "$*"; }
+err()  { printf 'omuc: %s\n' "$*" >&2; }
+
+# ---------------------------------------------------------------------------
+# Self location: resolve the project directory even when bin/omuc is reached
+# through a symlink (e.g. ~/.local/bin/omuc).
+# ---------------------------------------------------------------------------
+self_dir() {
+    p=$0
+    while [ -h "$p" ]; do
+        d=$(CDPATH= cd -- "$(dirname -- "$p")" 2>/dev/null && pwd) || return 1
+        t=$(readlink "$p") || return 1
+        case "$t" in /*) p=$t ;; *) p="$d/$t" ;; esac
+    done
+    CDPATH= cd -- "$(dirname -- "$p")" 2>/dev/null && pwd
+}
+
+# ---------------------------------------------------------------------------
+# Config file helpers
+# ---------------------------------------------------------------------------
+read_config() {
+    OMUC_THEME_CUR=""
+    OMUC_PLUGINS_CUR=""
+    [ -f "$CONF" ] || return 0
+    while IFS= read -r line; do
+        case "$line" in
+            *OMUC_THEME=*)
+                v=${line#*OMUC_THEME=}
+                v=${v#\"}; v=${v%\"}
+                OMUC_THEME_CUR=$v
+                ;;
+            *OMUC_PLUGINS=*)
+                v=${line#*OMUC_PLUGINS=}
+                v=${v#\"}; v=${v%\"}
+                OMUC_PLUGINS_CUR=$v
+                ;;
+        esac
+    done < "$CONF"
+}
+
+write_config() {
+    {
+        say '@ECHO OFF'
+say 'REM oh my unix cmd - generated configuration.'
+        say 'REM Edited by the "omuc theme" / "omuc plugin" commands;'
+        say 'REM you may also edit it by hand.'
+        printf 'SET "OMUC_THEME=%s"\n' "$1"
+        printf 'SET "OMUC_PLUGINS=%s"\n' "$2"
+    } > "$CONF" || { err "cannot write $CONF"; return 1; }
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Listing helpers
+# ---------------------------------------------------------------------------
+list_dir() {
+    # list basenames without the .bat extension
+    [ -d "$1" ] || return 0
+    for f in "$1"/*.bat; do
+        [ -f "$f" ] || continue
+        b=${f##*/}
+        say "  ${b%.bat}"
+    done
+}
+
+list_plugins() {
+    read_config
+    [ -d "$OMUC_HOME/plugins" ] || return 0
+    for f in "$OMUC_HOME"/plugins/*.bat; do
+        [ -f "$f" ] || continue
+        b=${f##*/}
+        n=${b%.bat}
+        st=off
+        for p in $OMUC_PLUGINS_CUR; do
+            [ "$p" = "$n" ] && st=on
+        done
+        printf '  %-20s [%s]\n' "$n" "$st"
+    done
+}
+
+plugin_enabled() { # plugins name
+    for p in $1; do
+        [ "$p" = "$2" ] && return 0
+    done
+    return 1
+}
+
+set_plugin() { # plugins name on|off -> prints new list
+    out=""
+    for p in $1; do
+        [ "$p" = "$2" ] && continue
+        [ -n "$out" ] && out="$out "
+        out="$out$p"
+    done
+    if [ "$3" = on ] && ! plugin_enabled "$1" "$2"; then
+        [ -n "$out" ] && out="$out "
+        out="$out$2"
+    fi
+    printf '%s' "$out"
+}
+
+# ---------------------------------------------------------------------------
+# Install / copy
+# ---------------------------------------------------------------------------
+# Copy the shipped framework files into $OMUC_HOME, preserving the user's
+# config.bat and custom/ directory.  $1 is the project (source) directory.
+copy_framework() {
+    src=$1
+    mkdir -p "$OMUC_HOME/lib" "$OMUC_HOME/themes" \
+             "$OMUC_HOME/plugins" "$OMUC_HOME/custom" || return 1
+    cp -f "$src/init.bat" "$OMUC_HOME/" || return 1
+    cp -f "$src/VERSION"  "$OMUC_HOME/" || return 1
+    [ -f "$CONF" ] || cp -f "$src/config.bat" "$CONF" || return 1
+    cp -f "$src"/lib/*.bat     "$OMUC_HOME/lib/"     || return 1
+    cp -f "$src"/themes/*.bat  "$OMUC_HOME/themes/"  || return 1
+    cp -f "$src"/plugins/*.bat "$OMUC_HOME/plugins/" || return 1
+    if ! ls "$OMUC_HOME"/custom/*.bat >/dev/null 2>&1; then
+        cp -f "$src"/custom/example.bat "$OMUC_HOME/custom/" || return 1
+    fi
+    return 0
+}
+
+write_autorun() {
+    mkdir -p "$AUTORUN_DIR" || return 1
+    {
+        say '@ECHO OFF'
+        say 'REM oh my unix cmd - startup hook (generated by "omuc init").'
+        say "REM Remove this file with \"omuc off\" to disable the framework."
+        printf '@CALL "%s/init.bat"\n' "$OMUC_HOME"
+    } > "$AUTORUN" || return 1
+    return 0
+}
+
+install_manager() {
+    target=${OMUC_BIN:-"$HOME/.local/bin"}
+    mkdir -p "$target" || return 1
+    d=$(self_dir) || return 1
+    ln -sf "$d/omuc" "$target/omuc" || return 1
+    return 0
+}
+
+# ---------------------------------------------------------------------------
+# Subcommands
+# ---------------------------------------------------------------------------
+cmd_help() {
+    cat <<'EOF'
+oh my unix cmd - an oh-my-zsh style extension framework for the cmd shell.
+
+Usage:
+  omuc                        show the framework status
+  omuc init                   install the framework to $OMUC_HOME and enable
+                              it at startup (per-user AutoRun hook)
+  omuc off                    disable the startup hook
+  omuc theme                  list available themes
+  omuc theme <name>           activate the given theme
+  omuc plugin                 list plugins and their state
+  omuc plugin <name> [on|off] enable, disable or toggle a plugin
+  omuc reload                 apply the current configuration
+  omuc update                 update the framework
+  omuc doctor                 check the installation health
+  omuc help                   show this help
+
+Environment:
+  OMUC_HOME     where the framework lives (default ~/.oh-my-unix-cmd)
+  OMUC_SYSTEM   where "omuc update" pulls the framework from
+  OMUC_BIN      where the omuc manager is symlinked (default ~/.local/bin)
+
+After changing theme/plugins, apply them in the running cmd session with
+the framework's "reload" macro, or start a new session.
+EOF
+}
+
+cmd_status() {
+    if [ -d "$OMUC_HOME" ]; then
+        ver=$(cat "$OMUC_HOME/VERSION" 2>/dev/null)
+        read_config
+        say "oh my unix cmd"
+        say "  status:   installed"
+        say "  home:     $OMUC_HOME"
+        say "  version:  ${ver:-?}"
+        say "  theme:    ${OMUC_THEME_CUR:-$DEFAULT_THEME}"
+        say "  plugins:  ${OMUC_PLUGINS_CUR:-(none)}"
+    else
+        say "oh my unix cmd"
+        say "  status:   not installed"
+        say "  home:     $OMUC_HOME"
+    fi
+    if [ -f "$AUTORUN" ]; then
+        say "  startup:  enabled"
+    else
+        say "  startup:  disabled"
+    fi
+    return 0
+}
+
+cmd_init() {
+    proj_dir=""
+    d=$(self_dir 2>/dev/null) || { err "cannot locate the framework source"; return 1; }
+    proj_dir=$(dirname -- "$d")
+
+    if [ -n "${OMUC_SYSTEM:-}" ] && [ -d "$OMUC_SYSTEM" ]; then
+        proj_dir=$OMUC_SYSTEM
+    fi
+    if [ ! -f "$proj_dir/init.bat" ]; then
+        err "cannot find the framework source ($proj_dir)."
+        err "Set OMUC_SYSTEM to the directory that contains init.bat."
+        return 1
+    fi
+
+    copy_framework "$proj_dir" || { err "cannot install the framework"; return 1; }
+    write_autorun || { err "cannot write $AUTORUN"; return 1; }
+    install_manager || { err "cannot link the manager into PATH"; return 1; }
+
+    say "oh my unix cmd has been installed and enabled at startup."
+    say "  home:     $OMUC_HOME"
+    say "  startup:  $AUTORUN"
+    say "  manager:  ${OMUC_BIN:-$HOME/.local/bin}/omuc"
+    case ":$PATH:" in
+        *":${OMUC_BIN:-$HOME/.local/bin}:"*) ;;
+        *) say "Add ${OMUC_BIN:-$HOME/.local/bin} to your PATH to use 'omuc' everywhere." ;;
+    esac
+    say "Start a new cmd session (or use the 'reload' macro) to load it."
+    return 0
+}
+
+cmd_off() {
+    if [ -f "$AUTORUN" ]; then
+        rm -f "$AUTORUN" || { err "cannot remove $AUTORUN"; return 1; }
+    fi
+    say "oh my unix cmd has been disabled at startup."
+    return 0
+}
+
+cmd_theme() {
+    read_config
+    if [ $# -eq 0 ]; then
+        say "Available themes:"
+        list_dir "$OMUC_HOME/themes"
+        say ""
+        say "Current theme: ${OMUC_THEME_CUR:-$DEFAULT_THEME}"
+        say "Activate with: omuc theme <name>"
+        return 0
+    fi
+    name=$1
+    if [ ! -f "$OMUC_HOME/themes/$name.bat" ]; then
+        err "cannot find theme '$name'"
+        return 1
+    fi
+    write_config "$name" "${OMUC_PLUGINS_CUR:-$DEFAULT_PLUGINS}" \
+        || return 1
+    say "Theme set to '$name'. Use 'reload' in cmd (or start a new session) to apply it."
+    return 0
+}
+
+cmd_plugin() {
+    read_config
+    if [ $# -eq 0 ]; then
+        say "Available plugins (enabled ones are marked):"
+        list_plugins
+        say ""
+        say "Toggle with: omuc plugin <name> [on|off]"
+        return 0
+    fi
+    name=$1
+    action=${2:-toggle}
+    if [ ! -f "$OMUC_HOME/plugins/$name.bat" ]; then
+        err "cannot find plugin '$name'"
+        return 1
+    fi
+    plugins=${OMUC_PLUGINS_CUR:-$DEFAULT_PLUGINS}
+    case "$action" in
+        on|ON)   plugins=$(set_plugin "$plugins" "$name" on) ;;
+        off|OFF) plugins=$(set_plugin "$plugins" "$name" off) ;;
+        *)       if plugin_enabled "$plugins" "$name"; then
+                     plugins=$(set_plugin "$plugins" "$name" off)
+                 else
+                     plugins=$(set_plugin "$plugins" "$name" on)
+                 fi ;;
+    esac
+    write_config "${OMUC_THEME_CUR:-$DEFAULT_THEME}" "$plugins" || return 1
+    if plugin_enabled "$plugins" "$name"; then
+        say "Plugin '$name' is now on. Use 'reload' in cmd to apply it."
+    else
+        say "Plugin '$name' is now off."
+    fi
+    return 0
+}
+
+cmd_reload() {
+    if [ ! -f "$OMUC_HOME/init.bat" ]; then
+        err "oh my unix cmd is not installed. Run 'omuc init' first."
+        return 1
+    fi
+    if command -v cmd.exe >/dev/null 2>&1; then
+        cmd_exec=$(command -v cmd.exe)
+    elif command -v cmd >/dev/null 2>&1; then
+        cmd_exec=$(command -v cmd)
+    else
+        cmd_exec=""
+    fi
+    if [ -n "$cmd_exec" ]; then
+        # Best-effort: verify init.bat runs cleanly in a sub-interpreter.
+        "$cmd_exec" /c "\"$OMUC_HOME/init.bat\"" >/dev/null 2>&1 \
+            || say "note: init.bat did not run cleanly in a test session."
+    fi
+    say "To apply the configuration in the current cmd session, type 'reload'"
+    say "or run:  \"$OMUC_HOME/init.bat\""
+    return 0
+}
+
+cmd_update() {
+    if [ ! -d "$OMUC_HOME" ]; then
+        err "oh my unix cmd is not installed. Run 'omuc init' first."
+        return 1
+    fi
+    if [ -d "$OMUC_HOME/.git" ]; then
+        if ! command -v git >/dev/null 2>&1; then
+            err "git is required to update a git checkout."
+            return 1
+        fi
+        ( cd "$OMUC_HOME" && git pull --ff-only ) || {
+            err "update failed."
+            return 1
+        }
+        say "oh my unix cmd has been updated."
+        return 0
+    fi
+    if [ -n "${OMUC_SYSTEM:-}" ] && [ -d "$OMUC_SYSTEM" ]; then
+        copy_framework "$OMUC_SYSTEM" || { err "update failed."; return 1; }
+        say "oh my unix cmd has been updated."
+        return 0
+    fi
+    err "no update source. Make $OMUC_HOME a git checkout or set OMUC_SYSTEM."
+    return 1
+}
+
+cmd_doctor() {
+    fail=0
+    say "oh my unix cmd doctor"
+    if [ -d "$OMUC_HOME" ]; then
+        say "  [ OK ] installed at $OMUC_HOME"
+    else
+        say "  [FAIL] not installed at $OMUC_HOME"
+        say "  Run 'omuc init' first."
+        return 1
+    fi
+    if [ -f "$OMUC_HOME/VERSION" ]; then
+        say "  [ OK ] version $(cat "$OMUC_HOME/VERSION")"
+    else
+        say "  [WARN] cannot read the VERSION file"
+    fi
+    if [ -f "$AUTORUN" ]; then
+        say "  [ OK ] startup hook present"
+    else
+        say "  [WARN] startup hook missing (run 'omuc init')"
+    fi
+    read_config
+    tname=${OMUC_THEME_CUR:-$DEFAULT_THEME}
+    if [ -f "$OMUC_HOME/themes/$tname.bat" ]; then
+        say "  [ OK ] theme '$tname'"
+    else
+        say "  [FAIL] theme '$tname' not found"
+        fail=1
+    fi
+    for p in ${OMUC_PLUGINS_CUR:-$DEFAULT_PLUGINS}; do
+        if [ -f "$OMUC_HOME/plugins/$p.bat" ]; then
+            say "  [ OK ] plugin '$p'"
+        else
+            say "  [FAIL] plugin '$p' not found"
+            fail=1
+        fi
+    done
+    return $fail
+}
+
+# ---------------------------------------------------------------------------
+# Dispatch
+# ---------------------------------------------------------------------------
+cmd=${1:-status}
+case "$cmd" in
+    status|"" )            cmd_status ;;
+    init)                  cmd_init ;;
+    off)                   cmd_off ;;
+    theme)                 shift; cmd_theme "$@" ;;
+    plugin)                shift; cmd_plugin "$@" ;;
+    reload)                cmd_reload ;;
+    update)                cmd_update ;;
+    doctor)                cmd_doctor ;;
+    help|-h|--help|/\?)    cmd_help ;;
+    *)                     err "unknown subcommand '$cmd'"; cmd_help; exit 1 ;;
+esac
