@@ -47,6 +47,7 @@ omuc doctor
 omuc                      show the framework status
 omuc init                 install the framework and enable startup
 omuc off                  disable the startup hook
+omuc remove [-f]          uninstall the framework completely
 omuc theme                list available themes
 omuc theme <name>         activate the given theme
 omuc plugin               list plugins and their state
@@ -55,6 +56,10 @@ omuc reload               apply the current configuration
 omuc update               update the framework
 omuc doctor               check the installation health
 ```
+
+`omuc remove` (or `./install.sh remove`) removes `$OMUC_HOME`, the
+startup hook and the manager symlink, and asks for confirmation unless
+`-f` is given.
 
 Themes and plugins are activated by editing `config.bat` (via `omuc theme`
 / `omuc plugin`, or by hand). Changes take effect when a new cmd session

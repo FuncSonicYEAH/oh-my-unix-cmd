@@ -186,6 +186,31 @@ echo "== manager: off =="
 [ -f "$AUTORUN" ] && bad "AutoRun hook still present after off" || ok "AutoRun hook removed"
 
 # ---------------------------------------------------------------------------
+echo "== manager: remove =="
+# Reinstall so "remove" has something to undo.
+"$OM" init >/dev/null 2>&1 \
+    && [ -d "$OMUC_HOME" ] && [ -f "$AUTORUN" ] && [ -L "$OMUC_BIN/omuc" ] \
+    && ok "reinstalled for remove" || bad "reinstall for remove"
+
+# Without -f and with closed stdin the removal must be refused.
+if "$OM" remove </dev/null >/dev/null 2>&1; then
+    bad "remove without confirmation ran"
+else
+    ok "remove refused without confirmation"
+fi
+[ -d "$OMUC_HOME" ] && ok "refusal kept OMUC_HOME" || bad "refusal removed OMUC_HOME"
+
+"$OM" remove -f >/dev/null 2>&1 && ok "omuc remove -f" || bad "omuc remove -f"
+[ -d "$OMUC_HOME" ]      && bad "OMUC_HOME still exists"  || ok "OMUC_HOME removed"
+[ -f "$AUTORUN" ]        && bad "AutoRun hook still present" || ok "AutoRun hook removed"
+[ -L "$OMUC_BIN/omuc" ]  && bad "manager symlink still present" || ok "manager symlink removed"
+[ -d "$HOME/.cmd" ]      && bad "empty ~/.cmd left behind" || ok "empty ~/.cmd cleaned up"
+
+# The manager symlink is gone after the removal above, so call the source
+# manager to check that removing again is harmless.
+"$HERE/bin/omuc" remove -f >/dev/null 2>&1 && ok "remove is idempotent" || bad "remove is idempotent"
+
+# ---------------------------------------------------------------------------
 echo
 echo "result: $PASS passed, $FAIL failed"
 rm -rf "$WORK"
