@@ -111,6 +111,10 @@ Both switches are re-read on every key press, so `omuc plugin suggest off`
 (or setting `OMUC_SUGGEST=off` in `config.bat` + `reload`) disables them
 immediately.
 
+## Authors
+
+- **FuncSonicYEAH** — author and maintainer of this project.
+
 ## License
 
 GPL-3.0-or-later. See `LICENSE`.
