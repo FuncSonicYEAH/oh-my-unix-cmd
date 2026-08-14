@@ -103,23 +103,6 @@ Create `plugins/mycool.bat`. It runs on every framework load and should
 stay idempotent. Add the plugin to `OMUC_PLUGINS` in `config.bat` (or run
 `omuc plugin mycool on`).
 
-## The suggest plugin
-
-`omuc plugin suggest on` turns on fish-style editing hints. It requires
-the cmd shell built with the `lsuggest` editing support (the `cmd`
-project); without it the plugin has no effect. It sets two switches:
-
-- `OMUC_SUGGEST=on` — the most recent history command that starts with
-  what you have typed is shown dimmed after the cursor. Press `Right` or
-  `Ctrl+F` to accept the suggestion, keep typing to ignore it.
-- `OMUC_CHECK=on` — the first word is painted green when it names an
-  existing command (a builtin, a program on `PATH`, or a file) and red
-  when the command is not found.
-
-Both switches are re-read on every key press, so `omuc plugin suggest off`
-(or setting `OMUC_SUGGEST=off` in `config.bat` + `reload`) disables them
-immediately.
-
 ## Authors
 
 - **FuncSonicYEAH** — author and maintainer of this project.
